@@ -22,7 +22,10 @@ HF=${HF_ENDPOINT:-https://huggingface.co}
 BASE_REPO=prism-ml/Ternary-Bonsai-2-27B-gguf;  BASE_FILE=Ternary-Bonsai-2-27B-PTQ1_0.gguf
 MTP_REPO=unsloth/Qwen3.8-27B-GGUF;             MTP_FILE=MTP/mtp-Qwen3.8-27B-Q4_0.gguf
 MIN_RAM_KB=7600000      # an "8 GB" machine reports ~7.6-8.1 GB; the server's resident set is ~7.0 GB
-MIN_DISK_GB=15          # base 6.0 + MTP sidecar 1.4 + grafted model 6.2 at peak, + the build
+MODEL_PEAK_GB=13        # base 6.0 + MTP sidecar 1.4 + grafted model 6.2 at peak (13.6, rounded down);
+                        #   update it with the model: MIN_DISK_GB and the floor below are derived from it
+ENGINE_DISK_GB=2        # what the engine needs on its own: the free-disk floor below
+MIN_DISK_GB=$((MODEL_PEAK_GB + ENGINE_DISK_GB))   # 15: a fresh install's model peak plus the engine
 
 PORTABLE=0; BIN_URL=${OPENSET_LLM_BIN_URL:-}; MTP=1; CHECK_ONLY=0; MODEL_ONLY=0; PREBUILT=0; ENGINE_ID_ONLY=0
 RELEASE_URL=${OPENSET_LLM_RELEASE_URL:-https://github.com/opensetlabs/openset-llm/releases/latest/download}
@@ -102,7 +105,15 @@ fi
 mkdir -p "$PREFIX"/{bin,models}
 free_gb=$(df -Pk "$PREFIX/models/" | awk 'NR==2 {print int($4/1048576)}')
 have_gb=$(du -skL "$PREFIX/models" | awk '{print int($1/1048576)}')   # already-downloaded parts count
-need=$((MIN_DISK_GB - have_gb)); [ "$need" -lt 2 ] && need=2
+# A model file at models/model.gguf means the download and graft below are skipped (the model phase
+# tests the same path); this check does not look inside it, so an existing file that is not a model
+# still fails later, as it did before.
+if [ -f "$PREFIX/models/model.gguf" ]; then
+  need=$ENGINE_DISK_GB   # no download, no graft left: only the engine
+else
+  need=$((MIN_DISK_GB - have_gb))
+fi
+[ "$need" -lt "$ENGINE_DISK_GB" ] && need=$ENGINE_DISK_GB
 [ "$free_gb" -ge "$need" ] || die "need ~${need} GB free disk under $PREFIX (found ${free_gb} GB). Set OPENSET_LLM_HOME to put it elsewhere."
 
 # ---------------------------------------------------------------- tools
